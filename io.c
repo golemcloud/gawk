@@ -2558,13 +2558,31 @@ use_pipes:
 	rp->iop = iop_alloc(rfd, str, 0);
 	find_input_parser(rp->iop);
 	iop_finish(rp->iop);
-	rp->ifp = fdopen(rfd, binmode("r"));
-	rp->output.fp = fdopen(wfd, binmode("w"));
-	if (! rp->iop->valid || rp->ifp == NULL || rp->output.fp == NULL) {
-		if (rp->iop->valid && rp->iop->errcode != 0)
-			update_ERRNO_int(rp->iop->errcode);
-		iop_close(rp->iop);
+	rp->ifp = NULL;
+	rp->output.fp = NULL;
+	if (rp->iop->valid) {
+		rp->ifp = fdopen(rfd, binmode("r"));
+		if (rp->ifp != NULL)
+			rp->output.fp = fdopen(wfd, binmode("w"));
+	}
+	if (rp->ifp == NULL || rp->output.fp == NULL) {
+		/*
+		 * The command starts only at the first read or the close, so nothing
+		 * has run: close each descriptor once and keep the setup's errno.
+		 * rp->ifp owns rfd when it exists; otherwise iop_close closes rfd
+		 * unless iop_finish already did.
+		 */
+		int save_errno = rp->iop->valid ? errno : rp->iop->errcode;
+
+		if (rp->ifp != NULL) {
+			(void) fclose(rp->ifp);
+			rp->ifp = NULL;
+			rp->iop->public.fd = INVALID_HANDLE;
+		}
+		(void) iop_close(rp->iop);
 		rp->iop = NULL;
+		(void) close(wfd);
+		errno = save_errno;
 		return false;
 	}
 	rp->output.mode = "w";
